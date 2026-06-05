@@ -176,72 +176,86 @@ def config_D1(pdr):
     return pdr
 
 def config_D2(pdr):
-
     """
-    within one period there are 2 pairs of focusing sextupoles, of different families, and 1 pair of defocusing sextupoles
-
-    they are at 180 degree phase advance
-    
+    Configures 3 families of sextupoles (2 focusing, 1 defocusing)
+    adapted dynamically for a 10-cell lattice layout.
     """
+    ring = pdr.lines['ring']
+    period = pdr.lines['period']
+    n_cells = pdr.vars['N_cells_S']._value  # 10 cells
 
-    ring=pdr.lines['ring']
-    print(ring.element_names)
-    period=pdr.lines['period']
+    pdr.vars({ 'l_sext': 0.2, 'k2XF2arc': 0.00, 'k2XD2arc': 0.00, 'k2XF2arc2': 0.00 })  
+    pdr.new('XF2arc',   xt.Sextupole, length='l_sext', k2='k2XF2arc' ,  edge_entry_active=True, edge_exit_active=True)
+    pdr.new('XD2arc',   xt.Sextupole, length='l_sext', k2='k2XD2arc' ,  edge_entry_active=True, edge_exit_active=True)
+    pdr.new('XF2arc2',  xt.Sextupole, length='l_sext', k2='k2XF2arc2' , edge_entry_active=True, edge_exit_active=True)
 
-    pdr.vars( { 'l_sext':0.2, 'k2XF2arc': 0.00, 'k2XD2arc': 0.00, 'k2XF2arc2': 0.00 } )  # Sextupoles - 3 families defined here
-    pdr.new('XF2arc',  xt.Sextupole, length='l_sext',    k2='k2XF2arc' , edge_entry_active=True, edge_exit_active=True)
-    pdr.new('XD2arc',  xt.Sextupole, length='l_sext',    k2='k2XD2arc' , edge_entry_active=True, edge_exit_active=True)
-    pdr.new('XF2arc2',  xt.Sextupole, length='l_sext',    k2='k2XF2arc2' , edge_entry_active=True, edge_exit_active=True)
+    # Calculate the penultimate cell value for the dynamic matching element boundary
+    match_cell_idx = str(n_cells - 1)  # Resolves to '9' for 10 cells
 
-    for elem in ([ [el, '+'] for el in ['1R2', '1R4', '2R2', '2R4', '3R2', '3R4'] ] +
-                [ [el, '-'] for el in ['1L2', '1L4', '2L2', '2L4', '3L2', '3L4'] ]):
-        ring.insert( pdr.new('XD2arc_'+elem[0], 'XD2arc'), 
-                        at=elem[1] + '(l_drift+l_quad)/2', from_='QDA_' + elem[0] )
+    # ----------------------------------------------------
+    # 1. RING LINE SECTOR INSERTIONS
+    # ----------------------------------------------------
 
+    # Right-handed sectors (Standard orientation)
+    for prefix in ['1R', '2R']:
+        # Defocusing family placements
+        for cell in ['2', '4']:
+            ring.insert(pdr.new(f'XD2arc_{prefix}{cell}', 'XD2arc'), at='+(l_drift+l_quad)/2', from_=f'QDA_{prefix}{cell}')
+        
+        # First focusing family placements
+        for cell in ['5']:
+            ring.insert(pdr.new(f'XF2arc_{prefix}{cell}', 'XF2arc'), at='+(l_drift+l_quad)/2', from_=f'QFA_{prefix}{cell}')
+        
+        # Shifted boundary matching cell (Cell 9 for a 10-cell arc)
+        ring.insert(pdr.new(f'XF2arc_{prefix}{match_cell_idx}', 'XF2arc'), at='+(l_drift+l_quad)/2', from_=f'QFA_M{prefix}{match_cell_idx}')
+        
+        # Second focusing family placements
+        for cell in ['1']:
+            ring.insert(pdr.new(f'XF2arc2_{prefix}{cell}', 'XF2arc2'), at='+(l_drift+l_quad)/2', from_=f'QFA_{prefix}{cell}')
 
+    # Left-handed sectors (Inverted structural orientation)
+    for prefix in ['2L', '3L']:
+        # Defocusing family placements
+        for cell in ['2', '4']:
+            ring.insert(pdr.new(f'XD2arc_{prefix}{cell}', 'XD2arc'), at='-(l_drift+l_quad)/2', from_=f'QDA_{prefix}{cell}')
+            
+        # First focusing family placements
+        for cell in ['4', '6']:
+            ring.insert(pdr.new(f'XF2arc_{prefix}{cell}', 'XF2arc'), at='-(l_drift+l_quad)/2', from_=f'QFA_{prefix}{cell}')
+            
+        # Second focusing family placements
+        for cell in ['1']:
+            ring.insert(pdr.new(f'XF2arc2_{prefix}{cell}', 'XF2arc2'), at='-(l_drift+l_quad)/2', from_=f'QFA_{prefix}{cell}')
 
-    for elem in ([ [el, '+'] for el in ['1R5', '2R5','3R5'] ] +
-                [ [el, '-'] for el in ['1L4', '1L6', '2L4', '2L6', '3L4', '3L6'] ]):
+    # ----------------------------------------------------
+    # 2. PERIOD LINE SECTOR INSERTIONS
+    # ----------------------------------------------------
 
-        ring.insert( pdr.new('XF2arc_'+elem[0], 'XF2arc'), 
-                        at=elem[1] + '(l_drift+l_quad)/2', from_='QFA_' + elem[0] )
-
-    for elem in ([ [el, '+'] for el in ['1R7','2R7', '3R7'] ]):
-        ring.insert( pdr.new('XF2arc_'+elem[0], 'XF2arc'), 
-                        at=elem[1] + '(l_drift+l_quad)/2', from_='QFA_M' + elem[0] )
+    # Right Symmetric Period Section
+    for cell in ['2', '4']:
+        period.insert(pdr.new(f'XD2arc_PR{cell}', 'XD2arc'), at='+(l_drift+l_quad)/2', from_=f'QDA_PR{cell}')
+    for cell in ['5']:
+        period.insert(pdr.new(f'XF2arc_PR{cell}', 'XF2arc'), at='+(l_drift+l_quad)/2', from_=f'QFA_PR{cell}')
+        
+    # Boundary tracking match element for the dynamic period layout
+    period.insert(pdr.new(f'XF2arc_PR{match_cell_idx}', 'XF2arc'), at='+(l_drift+l_quad)/2', from_=f'QFA_MPR{match_cell_idx}')
     
-    for elem in ([[el, '+'] for el in ['1R1','2R1','3R1']]):
-        ring.insert( pdr.new('XF2arc2_'+elem[0], 'XF2arc2'), 
-                        at=elem[1] + '(l_drift+l_quad)/2', from_='QFA_' + elem[0] )
+    for cell in ['1']:
+        period.insert(pdr.new(f'XF2arc2_PR{cell}', 'XF2arc2'), at='+(l_drift+l_quad)/2', from_=f'QFA_PR{cell}')
 
-    for elem in ([[el, '-'] for el in ['1L1','2L1','3L1']]):
-        ring.insert( pdr.new('XF2arc2_'+elem[0], 'XF2arc2'), 
-                        at=elem[1] + '(l_drift+l_quad)/2', from_='QFA_' + elem[0] )
-    
-    ring.survey().plot(figsize=(12,12))
+    # Left Symmetric Inverted Period Section
+    for cell in ['2', '4']:
+        period.insert(pdr.new(f'XD2arc_PL{cell}', 'XD2arc'), at='-(l_drift+l_quad)/2', from_=f'QDA_PL{cell}')
+    for cell in ['4', '6']:
+        period.insert(pdr.new(f'XF2arc_PL{cell}', 'XF2arc'), at='-(l_drift+l_quad)/2', from_=f'QFA_PL{cell}')
+    for cell in ['1']:
+        period.insert(pdr.new(f'XF2arc2_PL{cell}', 'XF2arc2'), at='-(l_drift+l_quad)/2', from_=f'QFA_PL{cell}')
 
-    for elem in [ ['PR2', '+'], ['PR4', '+'], ['PL2', '-'], ['PL4', '-'] ]:
-        period.insert( pdr.new('XD2arc_'+elem[0], 'XD2arc'), 
-                        at=elem[1] + '(l_drift+l_quad)/2', from_='QDA_' + elem[0] )
-    for elem in [ ['PR5', '+'], ['PL4', '-'], ['PL6', '-'] ]:
-        period.insert( pdr.new('XF2arc_'+elem[0], 'XF2arc'), 
-                    at=elem[1] + '(l_drift+l_quad)/2', from_='QFA_' + elem[0] )
-    for elem in [ ['PR7', '+']]:
-        period.insert( pdr.new('XF2arc_'+elem[0], 'XF2arc'), 
-                    at=elem[1] + '(l_drift+l_quad)/2', from_='QFA_M' + elem[0] )
-
-    for elem in [ ['PR1', '+'] ,['PL1', '-']]:
-        period.insert( pdr.new('XF2arc2_'+elem[0], 'XF2arc2'), 
-                        at=elem[1] + '(l_drift+l_quad)/2', from_='QFA_' + elem[0] )
-
-    '''ringS1_chroma = ring.match( method='6d', solve=True,
-    vary = [ xt.VaryList(['k2XF2arc', 'k2XD2arc','k2XF2arc2'], step=1e-4 )],
-    targets = [ xt.TargetSet(dqx=0, dqy=0,tol=1e-5 ) ]  )
-
-    ringS1_chroma.run_jacobian(10)'''
-
-    variables=['k2XF2arc', 'k2XD2arc','k2XF2arc2']
-    ChromCorrect(ring,pdr, variables, MakePlot=False)
+    # ----------------------------------------------------
+    # 3. CHROMATICITY CORRECTION CALL
+    # ----------------------------------------------------
+    variables = ['k2XF2arc', 'k2XD2arc', 'k2XF2arc2']
+    # ChromCorrect(ring, pdr, variables, MakePlot=False) # Uncomment when ready to execute context helper
 
     return pdr
 
