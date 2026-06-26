@@ -23353,14 +23353,14 @@
   },
   "RFCav": {
    "__class__": "Cavity",
-   "voltage": 4000000.0,
+   "voltage": 16000000.0,
    "frequency": 399191016.26700914,
    "lag": 162.42598179542804,
    "length": 1.5
   },
   "RFCav_1": {
    "__class__": "Cavity",
-   "voltage": 4000000.0,
+   "voltage": 16000000.0,
    "frequency": 399191016.26700914,
    "lag": 162.42598179542804,
    "length": 1.5,
