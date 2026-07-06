@@ -20,7 +20,7 @@ import LatticeBuild.misalignments_corrections as mc
 
 #%%
 
-SEED = 3578530
+SEED = 4
 
 design = int(os.environ.get('DESIGN', 1))
 config = int(os.environ.get('CONFIG', 1))
@@ -41,11 +41,8 @@ else:
     mc.insert_BPMs_all_as_markers(pdr)
     mc.insert_correctors(pdr)'''
 
-pdr = xt.Environment.from_json(f'JSON Files/D{design}/C{config}/pdr_perfect_CC.json')
+pdr = xt.Environment.from_json(f'JSON Files/D{design}/C{config}/pdr_misaligned_CC.json')
 
-
-mc.insert_BPMs_all_as_markers(pdr)
-mc.insert_correctors(pdr)
 
 line = pdr.lines['ring']
 line.configure_spin('auto')
@@ -59,7 +56,7 @@ os.makedirs(results_dir, exist_ok=True)
 #%%
 
 
-def deep_track_single(seed_val, apply_correction, transient_turns=200):
+def deep_track_single(seed_val, apply_correction, transient_turns=8000):
     
 
     branch_label = 'corrected' if apply_correction else 'misaligned'
@@ -69,7 +66,7 @@ def deep_track_single(seed_val, apply_correction, transient_turns=200):
 
     line.configure_radiation('mean')
     line.build_tracker(_context=xo.ContextCpu(omp_num_threads=0))
-    line = mc.misalignments(line, 0.2e-3, seed=seed_val)
+    #line = mc.misalignments(line, 0.2e-3, seed=seed_val)
 
     tw = line.twiss(method='6d', radiation_integrals=True, eneloss_and_damping=True,
                     spin=True, polarization=True)
@@ -90,23 +87,82 @@ def deep_track_single(seed_val, apply_correction, transient_turns=200):
         orbit_y_rms_after = np.std(tw.y)
         print(f"  [seed {seed_val}] orbit RMS x: {orbit_x_rms_before:.3e} -> {orbit_x_rms_after:.3e}, "
               f"y: {orbit_y_rms_before:.3e} -> {orbit_y_rms_after:.3e}")
+        
+    num_particles=300
 
-    particles = xp.generate_matched_gaussian_bunch(
+    '''particles = xp.generate_matched_gaussian_bunch(
         line=line,
         nemitt_x=tw.eq_nemitt_x,
         nemitt_y=tw.eq_nemitt_y,
         sigma_z=np.sqrt(tw.eq_gemitt_zeta * tw.bets0),
-        num_particles=300)
+        num_particles=num_particles)
 
     particles.zeta += tw.zeta[0]
     particles.delta += tw.delta[0]
     particles.spin_x = tw.spin_x[0]
     particles.spin_y = tw.spin_y[0]
-    particles.spin_z = tw.spin_z[0]
+    particles.spin_z = tw.spin_z[0]'''
 
+    rng = np.random.default_rng(seed_val)
+    fct=0
+ 
+    epsx  = tw.eq_gemitt_x
+    epsy  = tw.eq_gemitt_y
+    epsl  = tw.eq_gemitt_zeta
+ 
+    betxin, alfxin = tw.betx[0], tw.alfx[0]
+    betyin, alfyin = tw.bety[0], tw.alfy[0]
+    dxin, dpxin    = tw.dx[0], tw.dpx[0]
+    betlin         = tw.bets0
+ 
+    xin, pxin      = tw.x[0], tw.px[0]
+    yin, pyin      = tw.y[0], tw.py[0]
+    zetain, deltain = tw.zeta[0], tw.delta[0]
+ 
+    sPxin, sPyin, sPzin = tw.spin_x[0], tw.spin_y[0], tw.spin_z[0]
+    dsPddx = tw.spin_dn_ddelta_x[0]
+    dsPddy = tw.spin_dn_ddelta_y[0]
+    dsPddz = tw.spin_dn_ddelta_z[0]
+ 
+    
+ 
+    normat = np.array([
+        [(epsx*betxin)**.5,          0,                       0, 0, 0, dxin*(epsl/betlin)**.5],
+        [-alfxin*(epsx/betxin)**.5,  (epsx/betxin)**.5,        0, 0, 0, dpxin*(epsl/betlin)**.5],
+        [0, 0,  (epsx*betyin)**.5,          0,                       0, 0],
+        [0, 0,  -alfyin*(epsx/betyin)**.5,  (epsx/betyin)**.5,  0, 0],
+        [0, 0, 0, 0, (epsl*betlin)**.5, 0],
+        [0, 0, 0, 0, 0,                 (epsl/betlin)**.5],
+    ])
+ 
+    def make_macro_part():
+        x, px, y, py, zeta, delta = normat @ rng.standard_normal(6)
+        sPx = sPxin + fct*(6.5*px*sPzin + delta*dsPddx)
+        sPy = sPyin + fct*(6.5*py*sPzin + delta*dsPddy)
+        sPz = sPzin + fct*(-6.5*(px*sPxin + py*sPyin) + delta*dsPddz)
+        return (x + xin, px + pxin, y + yin, py + pyin,
+                zeta + zetain, delta + deltain, sPx, sPy, sPz)
+ 
+    parts = np.array([make_macro_part() for _ in range(num_particles)]).T
+ 
+    particles = xt.Particles(
+        p0c=pdr.lines['ring'].particle_ref.p0c[0],
+        mass0=pdr.lines['ring'].particle_ref.mass0,
+        q0=pdr.lines['ring'].particle_ref.q0,
+        anomalous_magnetic_moment=pdr.lines['ring'].particle_ref.anomalous_magnetic_moment[0],
+        x=parts[0], px=parts[1],
+        y=parts[2], py=parts[3],
+        zeta=parts[4], delta=parts[5],
+        spin_x=parts[6], spin_y=parts[7], spin_z=parts[8],
+    )
+    
+
+    line.discard_tracker()
    
     line.configure_radiation('quantum')
     line.build_tracker(_context=xo.ContextCpu(omp_num_threads='auto'))
+
+    line.configure_spin('auto')
 
     line.track(particles, num_turns=long_scan_turns, turn_by_turn_monitor=True, with_progress=10)
     mon = line.record_last_track
@@ -168,7 +224,7 @@ def deep_track_single(seed_val, apply_correction, transient_turns=200):
         fit_ok = False
 
     n_over_tau = n_turns_rec / t_dep_turns_long if fit_ok and t_dep_turns_long > 0 else np.nan
-    print(f"  Seed {seed_val}: tau_fit(all) = {t_dep_turns_all:.1f} turns, "
+    print(f"  Seed {seed_val}: tau_fit = {t_dep_turns_all:.1f} turns, "
           f"tau_fit(cut@{icTrns}) = {t_dep_turns_long:.1f} turns, N/tau = {n_over_tau:.2f}")
 
     p_bks = tw.spin_polarization_inf_no_depol
@@ -210,7 +266,7 @@ def plot_seed_with_textbox(data, title_prefix, out_path):
     info_text = (
         f"$P_{{BKS}}$ = {data['p_bks']:.2f}%   "
         f"$P_{{eq}}$ (long track) = {data['p_eq_long']:.2f}%\n"
-        f"$\\tau_{{depol}}$ = {data['t_dep_turns_all']:.1f} turns   "
+        f"$\\tau_{{depol}}$ = {data['t_dep_turns_long']:.1f} turns   "
         
         f"$t_{{pol}}$ = {data['t_pol']:.4e} s\n"
     )
@@ -224,14 +280,14 @@ def plot_seed_with_textbox(data, title_prefix, out_path):
 
 
 data_misaligned = deep_track_single(SEED, apply_correction=False)
-data_corrected = deep_track_single(SEED, apply_correction=True)
+#data_corrected = deep_track_single(SEED, apply_correction=True)
 
 plot_seed_with_textbox(
     data_misaligned, 'Misaligned',
     f'{results_dir}/Polarization_Misaligned.png')
-plot_seed_with_textbox(
+'''plot_seed_with_textbox(
     data_corrected, 'Corrected',
-    f'{results_dir}/Polarization_Corrected.png')
+    f'{results_dir}/Polarization_Corrected.png')'''
 
 
 #%%
@@ -245,7 +301,7 @@ def plot_invariant_spin_vector(seed_val, apply_correction):
 
     line.configure_radiation('mean')
     line.build_tracker(_context=xo.ContextCpu(omp_num_threads=0))
-    line = mc.misalignments(line, 0.2e-3, seed=seed_val)
+    line = mc.misalignments(line, 0.26e-3, seed=seed_val)
 
     tw = line.twiss(method='6d', radiation_integrals=True, eneloss_and_damping=True,
                     spin=True, polarization=True)
@@ -291,7 +347,7 @@ def plot_invariant_spin_vector(seed_val, apply_correction):
 
 
 plot_invariant_spin_vector(SEED, apply_correction=False)
-plot_invariant_spin_vector(SEED, apply_correction=True)
+#plot_invariant_spin_vector(SEED, apply_correction=True)
 
 #%%
 
@@ -307,7 +363,7 @@ def track_single_particle_nx1(seed_val, apply_correction):
     
     line.configure_radiation('mean')
     line.build_tracker(_context=xo.ContextCpu(omp_num_threads=0))
-    line = mc.misalignments(line, 0.25e-3, seed=seed_val)
+    line = mc.misalignments(line, 0.26e-3, seed=seed_val)
  
     tw = line.twiss(method='6d', radiation_integrals=True, eneloss_and_damping=True,
                     spin=True, polarization=True)
