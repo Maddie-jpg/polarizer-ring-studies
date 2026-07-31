@@ -485,6 +485,97 @@ def config_D1_C6(pdr):
 
     return pdr
 
+def config_D1_C7(pdr, fringe_fields=True):
+    """
+    Sextupole configuration for the 120-degree phase advance three-fold ring
+    (three_fold_periodicity_120_deg_many_sext / three_fold_periodicity_120_deg).
+
+    6 SF + 6 SD per arc sextant (12 per sextant total, 72 per ring):
+      - SD inserted after QDA_1..6 (near defocusing quads, cells 1-6)
+      - SF inserted after QFA_1..6 (near focusing quads, cells 1-6)
+      - Cells 7-8 (including the matching cell) have no sextupoles
+      - SF also inserted at the half-quad centre (QFA_{name}CH)
+
+    Sign convention:
+      - Right sextants (1R, 2R, 3R): positive offset '+' 
+      - Left sextants  (1L, 2L, 3L): negative offset '-'
+
+    Two sextupole families:
+      XF2arc  — focusing   (k2 = k2XF2arc)
+      XD2arc  — defocusing (k2 = k2XD2arc)
+
+    Chromaticity corrected to dqx=dqy=0 via ChromCorrect.
+    """
+    ring   = pdr.lines['ring']
+    period = pdr.lines['period']
+
+    pdr.vars({'l_sext': 0.1, 'k2XF2arc': 0.0, 'k2XD2arc': 0.0})
+    pdr.new('XF2arc', xt.Sextupole, length='l_sext', k2='k2XF2arc',
+            edge_entry_active=fringe_fields, edge_exit_active=fringe_fields)
+    pdr.new('XD2arc', xt.Sextupole, length='l_sext', k2='k2XD2arc',
+            edge_entry_active=fringe_fields, edge_exit_active=fringe_fields)
+
+    # Cells 1-6 of each sextant get sextupoles; cells 7-8 do not.
+    sext_cells  = [str(i) for i in range(1, 7)]   # '1'..'6'
+
+    # ---------------------------------------------------------------
+    # Ring insertions
+    # ---------------------------------------------------------------
+
+    # SD near defocusing quads (QDA), cells 1-6
+    for sext, sign in [('1R','+'),('2R','+'),('3R','+'),
+                        ('1L','-'),('2L','-'),('3L','-')]:
+        for cell in sext_cells:
+            ring.insert(pdr.new(f'XD2arc_{sext}{cell}', 'XD2arc'),
+                        at=sign + '(l_drift+l_quad)/2',
+                        from_=f'QDA_{sext}{cell}')
+
+    # SF near focusing quads (QFA), cells 1-6
+    for sext, sign in [('1R','+'),('2R','+'),('3R','+'),
+                        ('1L','-'),('2L','-'),('3L','-')]:
+        for cell in sext_cells:
+            ring.insert(pdr.new(f'XF2arc_{sext}{cell}', 'XF2arc'),
+                        at=sign + '(l_drift+l_quad)/2',
+                        from_=f'QFA_{sext}{cell}')
+
+    # SF at half-quad centre (QFA_{sext}CH)
+    for sext, sign in [('1R','+'),('2R','+'),('3R','+'),
+                        ('1L','-'),('2L','-'),('3L','-')]:
+        ring.insert(pdr.new(f'XF2arc_{sext}CH', 'XF2arc'),
+                    at=sign + '(l_drift+l_quad)/2',
+                    from_=f'QFA_{sext}CH')
+
+    # ---------------------------------------------------------------
+    # Period insertions (PR = right, PL = left)
+    # ---------------------------------------------------------------
+
+    # SD, cells 1-6
+    for cell in sext_cells:
+        period.insert(pdr.new(f'XD2arc_PR{cell}', 'XD2arc'),
+                      at='+(l_drift+l_quad)/2', from_=f'QDA_PR{cell}')
+        period.insert(pdr.new(f'XD2arc_PL{cell}', 'XD2arc'),
+                      at='-(l_drift+l_quad)/2', from_=f'QDA_PL{cell}')
+
+    # SF, cells 1-6
+    for cell in sext_cells:
+        period.insert(pdr.new(f'XF2arc_PR{cell}', 'XF2arc'),
+                      at='+(l_drift+l_quad)/2', from_=f'QFA_PR{cell}')
+        period.insert(pdr.new(f'XF2arc_PL{cell}', 'XF2arc'),
+                      at='-(l_drift+l_quad)/2', from_=f'QFA_PL{cell}')
+
+    # SF at half-quad centre
+    period.insert(pdr.new('XF2arc_PRCH', 'XF2arc'),
+                  at='+(l_drift+l_quad)/2', from_='QFA_PRCH')
+    period.insert(pdr.new('XF2arc_PLCH', 'XF2arc'),
+                  at='-(l_drift+l_quad)/2', from_='QFA_PLCH')
+
+    # ---------------------------------------------------------------
+    # Chromaticity correction
+    # ---------------------------------------------------------------
+    ChromCorrect(ring, pdr, ['k2XF2arc', 'k2XD2arc'])
+
+    return pdr
+
 def config_D2_C1(pdr):
     """
     Dynamically maps SF's and SD's to match the exact structural layout
