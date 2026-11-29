@@ -1,0 +1,22 @@
+metric         rank corr. with DA     n
+ddqx                        -0.10   688
+ddqy                         0.02   688
+det_xx                      -0.24   688
+det_xy                      -0.11   688
+det_yx                      -0.09   688
+det_yy                      -0.16   688
+eneloss_turn                -0.04   688
+eq_gemitt_x                 -0.03   688
+eq_gemitt_y                  0.08   688
+eq_gemitt_zeta                 0.02   688
+f1002_max                   -0.06   805
+f1002_rms                   -0.01   805
+f1011_max                   -0.01   805
+f1011_rms                    0.03   805
+f1020_max                   -0.11   805
+f1020_rms                   -0.10   805
+f2100_max                   -0.11   805
+f2100_rms                   -0.10   805
+f3000_max                   -0.19   805
+f3000_rms                   -0.20   805
+trim_pct                    -0.07   805

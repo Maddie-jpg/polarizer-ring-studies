@@ -717,8 +717,8 @@ if mode=='perfect':
     plt.savefig(f"{folder2}/DA_plot_{mode}_WP{current_wp}_zoom.png", dpi=300, bbox_inches='tight')
 
     
-    #%matplotlib widget
-    '''
+    %matplotlib widget
+    
     line=ring
     line.config.XTRACK_USE_EXACT_DRIFTS = True
     xutil.set_integrator (line)
@@ -781,23 +781,23 @@ if mode=='perfect':
     Qy_end = xutil.nafflib_tune_calculation(line.record_last_track.y[:, 1500:2500], pq_coordinates=line.record_last_track.py[:, 1500:2500], number_harmonics=1) 
 
 
-    my_xpf.tune_diffusion (Qx_start['Q1']+15, Qx_end['Q1']+15, Qy_start['Q1']+15, Qy_end['Q1']+15, initial_conditions_x_axis=grid_details['x_normalized'], initial_conditions_y_axis=grid_details['y_normalized'], xlabel='x [$\sigma$]', ylabel='y [$\sigma$]', resonance_orders=(1,2,3,4), annotate=True, delta_value= None)
-
-    '''
+    my_xpf.tune_diffusion (Qx_start['Q1']+15, Qx_end['Q1']+15, Qy_start['Q1']+13, Qy_end['Q1']+13, initial_conditions_x_axis=grid_details['x_normalized'], initial_conditions_y_axis=grid_details['y_normalized'], xlabel='x [$\sigma$]', ylabel='y [$\sigma$]', resonance_orders=(1,2,3,4), annotate=True, delta_value= None)
 
     
-    '''fp = line.get_footprint(
+
+    
+    fp = line.get_footprint(
         nemitt_x=nemitt_x, 
         nemitt_y=nemitt_y,
         mode='uniform_action_grid',
-        x_norm_range=(0.1, 4),  # Lowered from 6 to 4 sigmas
-        y_norm_range=(0.1, 4),  # Lowered from 6 to 4 sigmas
+        x_norm_range=(0.1, 8),  # Lowered from 6 to 4 sigmas
+        y_norm_range=(0.1, 8),  # Lowered from 6 to 4 sigmas
         #n_x_norm=10, 
         #n_y_norm=10,
         freeze_longitudinal=True # Good for 4D/transverse-only footprints
     )
     fp.qx += 15
-    fp.qy += 15
+    fp.qy += 13
 
     # 3. Plotting
     fig, ax = plt.subplots(figsize=(8,8))
@@ -805,13 +805,13 @@ if mode=='perfect':
 
     # Set the limits to the specific integer cell
     ax.set_xlim(15.0, 16.0)
-    ax.set_ylim(15.0, 16.0)
+    ax.set_ylim(13.0, 14.0)
 
     # Optional: Add the Twiss working point for comparison
     ax.plot(ring_tw.qx, ring_tw.qy, 'ro', label='Nominal WP')
     ax.legend()
-    '''
-
+    
+    #%%
 
     line.configure_radiation(model=None)
 

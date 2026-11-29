@@ -26,10 +26,10 @@ import xutil_DA_CC.xsuite_utilities as xutil
 study = paths.study_from_env()
 # Every figure and data file from this script goes here, e.g.
 # Results/D1/C9/90deg_FDF/WorkingPoint/
-WP_DIR = paths.results_dir(5, study['config'], study['phase'],
-                           study['changes'], metric='WorkingPoint')
-pdr = paths.load_lattice(5, study['config'], 'perfect',
-                         study['phase'], study['changes'])
+WP_DIR = paths.results_dir(3, 2, study['phase'],
+                           None, metric='WorkingPoint')
+pdr = paths.load_lattice(3, 2, 'perfect',
+                         study['phase'], None)
 ring = pdr.lines['ring']
 cell_arc = pdr.lines['cell_arc']
 arc1R = pdr.lines['arc1R']
@@ -1125,7 +1125,7 @@ current_qx, current_qy = ref_twiss.qx, ref_twiss.qy
 # one_integer_range(q) gives the integer square instead, two_integer_range
 # the old 2x2 integer-aligned window.
 half_width = 0.9
-qy_floor = 13.0
+qy_floor = 8.0
 qx_range = centred_range(current_qx, half_width)
 qy_range = (max(current_qy - half_width, qy_floor), current_qy + half_width)
 
@@ -1150,7 +1150,7 @@ for c0 in range(0, len(qy_scan), rows_per_chunk):
         lattice_json, qx_scan, qy_chunk,
         nemitt_x=n_emittancex, nemitt_y=n_emittancey,
         n_turns=530, n_particles=200, radiation='mean',
-        sext_knobs=['k2XFarc', 'k2XDarc'], n_workers=None,
+        sext_knobs=['k2XF2arc', 'k2XD2arc'], n_workers=None,
     )
     QX_parts.append(QX_c)
     QY_parts.append(QY_c)

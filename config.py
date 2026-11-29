@@ -36,8 +36,8 @@ BPM_SIGMA = 0.25e-3                 # RMS BPM reading error
 MISALIGN_CUT = 2.5                  # Gaussian truncation [sigma]
 RCOND_X = 1e-4                      # SVD cut-off for horizontal orbit correction
 RCOND_Y = 1e-2                      # SVD cut-off for vertical orbit correction
-N_EIG_X = 15                        # Singular values (eigenvectors) kept by the horizontal
-N_EIG_Y = 15                        # and vertical orbit correction (of ~60 available).
+N_EIG_X = 45                        # Singular values (eigenvectors) kept by the horizontal
+N_EIG_Y = 45                        # and vertical orbit correction (of ~60 available).
                                     # Set to None to fall back to the RCOND cut-offs.
 
 DEFAULT_SEED = 123456789            # Seed used to build pdr_misaligned / pdr_corrected JSONs
@@ -47,7 +47,7 @@ DEFAULT_SEED = 123456789            # Seed used to build pdr_misaligned / pdr_co
 # run_full_sims.py). Override with the DESIGN/CONFIG/MODE/PHASE/CHANGES
 # environment variables.
 # -----------------------------------------------------------------------------
-DEFAULT_STUDY = dict(design=1, config=9, mode='perfect', phase=90, changes='FDF')
+DEFAULT_STUDY = dict(design=1, config=11, mode='perfect', phase=90, changes='FDF')
 
 # -----------------------------------------------------------------------------
 # External input files (override with environment variables if needed)
