@@ -20,6 +20,7 @@ Settings (environment variables, all optional)
     N_PARTICLES        track a random sample of this many instead of every particle
     SEED_ENERGY_MEV    tracking energy [MeV] instead of E_TRACK_MEV
     ENERGY_COMPRESSOR  1 to apply the energy compressor, as in macroparticles.py
+    OMP_THREADS        cores for the tracking: 'auto' (default, all) or a number
 
 Output: Results/D*/C*/<phase>deg_<changes>/InjectionEfficiency/SeedStudyFullBeam/
     survival_vs_turns_seeds.pdf / .png   (a) misaligned, (b) corrected
@@ -65,7 +66,12 @@ ENERGY_COMPRESSOR_ON = os.environ.get('ENERGY_COMPRESSOR', 'false').strip().lowe
 
 out_dir = paths.results_dir(design, config, phase, changes=changes,
                             metric='InjectionEfficiency', sub='SeedStudyFullBeam')
+# Setup (misalignments, orbit correction, twiss) runs serially; the long
+# tracking runs on OMP_THREADS cores ('auto' = all, or a number).
+OMP_THREADS = os.environ.get('OMP_THREADS', 'auto')
+OMP_THREADS = OMP_THREADS if OMP_THREADS == 'auto' else int(OMP_THREADS)
 context = xo.ContextCpu(omp_num_threads=0)
+context_mt = xo.ContextCpu(omp_num_threads=OMP_THREADS)
 
 
 # %% Helpers (the same as in macroparticles.py)
@@ -130,7 +136,7 @@ def make_particles(df_in, e_mev, ring_row):
     p0c = e_mev * 1e6
     ref = xp.Particles(p0c=p0c, mass0=xp.ELECTRON_MASS_EV)
     x, px, y, py, delta, zeta = match_coordinates(df_in, p0c, ref.beta0[0], ring_row, beam)
-    return xp.Particles(_context=context, p0c=p0c, mass0=xp.ELECTRON_MASS_EV,
+    return xp.Particles(_context=context_mt, p0c=p0c, mass0=xp.ELECTRON_MASS_EV,
                         x=x, px=px, y=y, py=py, zeta=zeta, delta=delta)
 
 
@@ -140,8 +146,8 @@ def survival_per_turn(line, particles, num_turns):
     turn each lost particle was lost on. counts[t] = alive after t turns."""
     n = len(particles.x)
     line.track(particles, num_turns=num_turns, with_progress=True)
-    state = context.nparray_from_context_array(particles.state)
-    at_turn = context.nparray_from_context_array(particles.at_turn)
+    state = context_mt.nparray_from_context_array(particles.state)
+    at_turn = context_mt.nparray_from_context_array(particles.at_turn)
     lost_turn = np.sort(at_turn[state <= 0])
     turns = np.arange(num_turns + 1)
     return n - np.searchsorted(lost_turn, turns, side='left')
@@ -160,7 +166,8 @@ if ENERGY_COMPRESSOR_ON:
 if N_PARTICLES:
     df = df.sample(n=min(int(N_PARTICLES), len(df)), random_state=RAND_NUM)
 print(f'Tracking {len(df)} particles of the full injected distribution '
-      f'(energy compressor {"ON" if ENERGY_COMPRESSOR_ON else "OFF"})')
+      f'(energy compressor {"ON" if ENERGY_COMPRESSOR_ON else "OFF"}), '
+      f'OpenMP threads: {OMP_THREADS}')
 
 beam = paths.load_injected_beam(design, config, phase, changes)
 p_ref_mev = float(beam.get('metadata', {}).get('p_mean_mev', df['p[MeV/c]'].mean()))
@@ -219,10 +226,11 @@ for correct, tag in ((False, 'misaligned'), (True, 'corrected')):
         _, bmag_y = betatron_mismatch(opt['bety'], opt['alfy'],
                                       opt_perfect['bety'], opt_perfect['alfy'])
 
-        particles = make_particles(df, e_track, opt)
+        line.discard_tracker()
+        line.build_tracker(_context=context_mt)
         line.configure_radiation(model='quantum')
+        particles = make_particles(df, e_track, opt)
         n_alive = survival_per_turn(line, particles, NUM_TURNS)
-        line.configure_radiation(model='mean')
 
         eff = 100 * n_alive[-1] / n_alive[0]
         print(f'  Qx={qx:.4f}, Qy={qy:.4f}, Bmag_x={bmag_x:.4f}, Bmag_y={bmag_y:.4f}; '
