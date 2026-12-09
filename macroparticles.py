@@ -2244,6 +2244,8 @@ def run_energy_scan(track_line, track_tw, mode_tag, df_subset, p0c_avg_mev,
 
 best_energy_mev = run_energy_scan(ring, ring_tw, mode, df_subset, p0c_avg_mev,
                                    design, config, phase, changes)
+with open(f"{mf.results_dir(design, config, phase, changes=changes, metric='InjectionEfficiency', sub=mode)}/OptimalEnergy.json", 'w') as f:
+    json.dump({'optimal_energy_mev': float(best_energy_mev), 'mean_energy_mev': float(p0c_avg_mev)}, f, indent=4)
 
 # %%
 compressor_params = {
