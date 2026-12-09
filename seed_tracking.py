@@ -10,17 +10,15 @@ correction.
 Needs macroparticles.py to have been run for the same lattice, because the
 matching uses the injected beam's core Twiss and dispersion from its
 TwissResults.json (exactly the values macroparticles.py matches with).
-The tracking energy is the optimal energy of the perfect ring, read from the
-OptimalEnergy.json macroparticles.py writes; if that file is not there yet it
-is found here with the same perfect-ring energy scan (on a 500-particle
-sample), or it can be given with SEED_ENERGY_MEV.
+The tracking energy is the optimal energy of the perfect ring from the
+macroparticles.py energy scan, set as E_TRACK_MEV below (2825.3 MeV).
 
 Settings (environment variables, all optional)
     DESIGN, CONFIG, PHASE, CHANGES   lattice, as for every other script
     SEEDS              e.g. "100,200,300,400,500" (default, as macroparticles.py)
     NUM_TURNS          default 7000
     N_PARTICLES        track a random sample of this many instead of every particle
-    SEED_ENERGY_MEV    tracking energy [MeV]; overrides OptimalEnergy.json
+    SEED_ENERGY_MEV    tracking energy [MeV] instead of E_TRACK_MEV
     ENERGY_COMPRESSOR  1 to apply the energy compressor, as in macroparticles.py
 
 Output: Results/D*/C*/<phase>deg_<changes>/InjectionEfficiency/SeedStudyFullBeam/
@@ -30,7 +28,6 @@ Output: Results/D*/C*/<phase>deg_<changes>/InjectionEfficiency/SeedStudyFullBeam
 """
 
 import os
-import json
 import time
 import re
 
@@ -55,6 +52,10 @@ design, config, phase, changes = (study['design'], study['config'],
 SEEDS = [int(s) for s in os.environ.get('SEEDS', '100,200,300,400,500').split(',')]
 NUM_TURNS = int(os.environ.get('NUM_TURNS', 7000))
 N_PARTICLES = os.environ.get('N_PARTICLES')
+# Optimal injection energy of the perfect ring (from the macroparticles.py
+# energy scan) [MeV]. Change it here for another lattice, or per run with
+# SEED_ENERGY_MEV.
+E_TRACK_MEV = float(os.environ.get('SEED_ENERGY_MEV', 2825.3))
 RF_VOLTAGE = 8e6                      # per cavity, as in macroparticles.py
 MARKER = 'TripletInject'
 RAND_NUM = 74
@@ -183,37 +184,9 @@ opt_perfect = optics_at_marker(tw_perfect)
 print(f'Perfect ring: Qx={tw_perfect.qx:.4f}, Qy={tw_perfect.qy:.4f}')
 
 
-# %% Tracking energy: the perfect ring's optimal energy
-energy_file = os.path.join(paths.results_dir(design, config, phase, changes=changes,
-                                             metric='InjectionEfficiency', sub='perfect'),
-                           'OptimalEnergy.json')
-if os.environ.get('SEED_ENERGY_MEV'):
-    e_track = float(os.environ['SEED_ENERGY_MEV'])
-    e_source = 'SEED_ENERGY_MEV'
-elif os.path.exists(energy_file):
-    with open(energy_file) as f:
-        e_track = float(json.load(f)['optimal_energy_mev'])
-    e_source = energy_file
-else:
-    print('No OptimalEnergy.json yet: running the perfect-ring energy scan '
-          '(500 particles, 1000 turns per point), as macroparticles.py does')
-    df_scan = df.sample(n=min(500, len(df)), random_state=RAND_NUM)
-    p0c_avg = p_ref_mev * 1e6
-    ref_avg = xp.Particles(p0c=p0c_avg, mass0=xp.ELECTRON_MASS_EV)
-    x, px, y, py, _, zeta = match_coordinates(df_scan, p0c_avg, ref_avg.beta0[0],
-                                              opt_perfect, beam)
-    energies = np.linspace(2.5e3, 3.2e3, 100)
-    eff = []
-    for e_mev in energies:
-        ring.particle_ref = xp.Particles(p0c=e_mev * 1e6, mass0=xp.ELECTRON_MASS_EV)
-        p = xp.Particles(_context=context, p0c=e_mev * 1e6, mass0=xp.ELECTRON_MASS_EV,
-                         x=x, px=px, y=y, py=py, zeta=zeta,
-                         delta=(df_scan['p[MeV/c]'].values - e_mev) / e_mev)
-        ring.track(p, num_turns=1000)
-        eff.append(100 * np.mean(context.nparray_from_context_array(p.state) > 0))
-    e_track = float(energies[int(np.argmax(eff))])
-    e_source = 'energy scan in this script'
-print(f'Tracking energy: {e_track:.3f} MeV (from {e_source})')
+# %% Tracking energy
+print(f'Tracking energy: {E_TRACK_MEV:.3f} MeV')
+e_track = E_TRACK_MEV
 
 # As in macroparticles.py: the ring's reference momentum (which the RF keys
 # off) is left at the mean momentum of the beam core after its energy scan,
