@@ -8,6 +8,14 @@ injection marker and tracked for NUM_TURNS turns with quantum radiation, on
 each misaligned seed and on the same seed after orbit correction.
 FULL_BEAM=1 tracks every particle of the beam file instead.
 
+TAIL_ONLY=1 tracks only the particles the core filter removes. If a full-beam
+run's SeedStudyFullBeam/survival_counts.csv exists, the core's survival is
+then written to SeedStudyCore/ as (full-beam survivors - tail survivors) per
+turn, which gives the core result without tracking the whole core again.
+Particles do not interact here, so this is valid; only the quantum-radiation
+random numbers differ from the full-beam run (statistical noise on a few
+particles).
+
 Needs macroparticles.py to have been run for the same lattice, because the
 matching uses the injected beam's core Twiss and dispersion from its
 TwissResults.json (exactly the values macroparticles.py matches with).
@@ -19,6 +27,7 @@ Settings (environment variables, all optional)
     SEEDS              e.g. "100,200,300,400,500" (default, as macroparticles.py)
     NUM_TURNS          default 7000
     FULL_BEAM          1 to track the whole distribution instead of the core
+    TAIL_ONLY          1 to track only the tail and derive the core from a full-beam run
     N_PARTICLES        track a random sample of this many instead of every particle
     SEED_ENERGY_MEV    tracking energy [MeV] instead of E_TRACK_MEV
     ENERGY_COMPRESSOR  1 to apply the energy compressor, as in macroparticles.py
@@ -70,11 +79,17 @@ ENERGY_COMPRESSOR_ON = os.environ.get('ENERGY_COMPRESSOR', 'false').strip().lowe
     not in ('0', 'false', 'off', 'no')
 
 FULL_BEAM = os.environ.get('FULL_BEAM', '').strip().lower() in ('1', 'true', 'yes', 'on')
+TAIL_ONLY = os.environ.get('TAIL_ONLY', '').strip().lower() in ('1', 'true', 'yes', 'on')
 MOMENT_ITERS = 5                      # as in macroparticles.py
 
-out_dir = paths.results_dir(design, config, phase, changes=changes,
-                            metric='InjectionEfficiency',
-                            sub='SeedStudyFullBeam' if FULL_BEAM else 'SeedStudyCore')
+
+def study_dir(sub):
+    return paths.results_dir(design, config, phase, changes=changes,
+                             metric='InjectionEfficiency', sub=sub)
+
+
+out_dir = study_dir('SeedStudyTail' if TAIL_ONLY else
+                    'SeedStudyFullBeam' if FULL_BEAM else 'SeedStudyCore')
 # Setup (misalignments, orbit correction, twiss) runs serially; the long
 # tracking runs on OMP_THREADS cores ('auto' = all, or a number).
 OMP_THREADS = os.environ.get('OMP_THREADS', 'auto')
@@ -382,16 +397,20 @@ if ENERGY_COMPRESSOR_ON:
     df['t[mm/c]'] = z_f
     df['p[MeV/c]'] = Eref * (1 + delta_i + Vdeb * np.sin(k_rf * z_f + Phasdeb))
 n_file = len(df)
+n_core = None
 if not FULL_BEAM:
     # The moment-based core, exactly as df_clean in macroparticles.py.
     df_core_x, _ = filter_by_moment_core(df, 'x[mm]', 'xp[mrad]', iters=MOMENT_ITERS)
-    df, _ = filter_by_moment_core(df_core_x, 'y[mm]', 'yp[mrad]', iters=MOMENT_ITERS)
-    print(f'Moment-based core: kept {len(df)}/{n_file} particles '
-          f'({100 * len(df) / n_file:.1f}%)')
+    df_core, _ = filter_by_moment_core(df_core_x, 'y[mm]', 'yp[mrad]', iters=MOMENT_ITERS)
+    n_core = len(df_core)
+    print(f'Moment-based core: kept {n_core}/{n_file} particles '
+          f'({100 * n_core / n_file:.1f}%)')
+    df = df.drop(index=df_core.index) if TAIL_ONLY else df_core
 if N_PARTICLES:
     df = df.sample(n=min(int(N_PARTICLES), len(df)), random_state=RAND_NUM)
-print(f'Tracking {len(df)} particles of the '
-      f'{"full injected distribution" if FULL_BEAM else "filtered beam core"} '
+what = ('tail (outside the core)' if TAIL_ONLY else
+        'full injected distribution' if FULL_BEAM else 'filtered beam core')
+print(f'Tracking {len(df)} particles of the {what} '
       f'(energy compressor {"ON" if ENERGY_COMPRESSOR_ON else "OFF"}), '
       f'OpenMP threads: {OMP_THREADS}')
 
@@ -475,6 +494,28 @@ for correct, tag in ((False, 'misaligned'), (True, 'corrected')):
 
 
 # %% Plot
+if TAIL_ONLY:
+    # Core = full-beam survivors - tail survivors, turn by turn.
+    full_csv = os.path.join(study_dir('SeedStudyFullBeam'), 'survival_counts.csv')
+    if os.path.exists(full_csv):
+        full = pd.read_csv(full_csv, index_col=0)
+        tail = pd.DataFrame(counts)
+        cols = [c for c in tail.columns if c in full.columns]
+        core = full[cols].iloc[:len(tail)] - tail[cols].values
+        if (core.iloc[0] != n_core).any():
+            print(f'WARNING: full-beam run started with {full[cols].iloc[0].tolist()} '
+                  f'particles, expected {n_core} core + {len(df)} tail')
+        core_dir = study_dir('SeedStudyCore')
+        core.rename_axis('turn').to_csv(os.path.join(core_dir, 'survival_counts.csv'))
+        pd.DataFrame([dict(seed_key=c, n_injected=int(core[c].iloc[0]),
+                           n_survived=int(core[c].iloc[-1]),
+                           efficiency_pct=100 * core[c].iloc[-1] / core[c].iloc[0])
+                      for c in cols]).to_csv(os.path.join(core_dir, 'seed_summary.csv'),
+                                             index=False)
+        plot_survival({c: core[c].values for c in cols}, SEEDS, len(core) - 1, core_dir)
+        print(f'Core survival (full beam - tail) saved to {core_dir}')
+    else:
+        print(f'No full-beam run at {full_csv}: only the tail was saved')
 plot_survival(counts, SEEDS, NUM_TURNS, out_dir)
 print('\n' + pd.DataFrame(records).to_string(index=False))
 print(f'\nSaved to {out_dir}')
