@@ -1,11 +1,12 @@
 """
-Misaligned and corrected seed tracking of the FULL injected distribution.
+Misaligned and corrected seed tracking of the filtered beam core.
 
-The seed study from macroparticles.py on its own: every particle in the beam
-file (not the moment-based core, not a 500-particle sample) is matched into
-the ring at the injection marker and tracked for NUM_TURNS turns with quantum
-radiation, on each misaligned seed and on the same seed after orbit
-correction.
+The seed study from macroparticles.py on its own: every particle of the
+moment-based core (df_clean in macroparticles.py, the same filter_by_moment_core
+on x then y; not a 500-particle sample of it) is matched into the ring at the
+injection marker and tracked for NUM_TURNS turns with quantum radiation, on
+each misaligned seed and on the same seed after orbit correction.
+FULL_BEAM=1 tracks every particle of the beam file instead.
 
 Needs macroparticles.py to have been run for the same lattice, because the
 matching uses the injected beam's core Twiss and dispersion from its
@@ -17,13 +18,15 @@ Settings (environment variables, all optional)
     DESIGN, CONFIG, PHASE, CHANGES   lattice, as for every other script
     SEEDS              e.g. "100,200,300,400,500" (default, as macroparticles.py)
     NUM_TURNS          default 7000
+    FULL_BEAM          1 to track the whole distribution instead of the core
     N_PARTICLES        track a random sample of this many instead of every particle
     SEED_ENERGY_MEV    tracking energy [MeV] instead of E_TRACK_MEV
     ENERGY_COMPRESSOR  1 to apply the energy compressor, as in macroparticles.py
     OMP_THREADS        cores for the tracking: 'auto' (default, all) or a number
     REPLOT             1 to only redraw the figure from survival_counts.csv
 
-Output: Results/D*/C*/<phase>deg_<changes>/InjectionEfficiency/SeedStudyFullBeam/
+Output: Results/D*/C*/<phase>deg_<changes>/InjectionEfficiency/SeedStudyCore/
+        (SeedStudyFullBeam/ with FULL_BEAM=1)
     survival_vs_turns_seeds.pdf / .png   (a) misaligned, (b) corrected
     survival_counts.csv     surviving particles after every turn, per seed
     seed_summary.csv        tunes, Bmag and final efficiency per seed
@@ -35,6 +38,7 @@ import re
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import curve_fit
 import matplotlib.pyplot as plt
 import xtrack as xt
 import xpart as xp
@@ -65,8 +69,12 @@ RAND_NUM = 74
 ENERGY_COMPRESSOR_ON = os.environ.get('ENERGY_COMPRESSOR', 'false').strip().lower() \
     not in ('0', 'false', 'off', 'no')
 
+FULL_BEAM = os.environ.get('FULL_BEAM', '').strip().lower() in ('1', 'true', 'yes', 'on')
+MOMENT_ITERS = 5                      # as in macroparticles.py
+
 out_dir = paths.results_dir(design, config, phase, changes=changes,
-                            metric='InjectionEfficiency', sub='SeedStudyFullBeam')
+                            metric='InjectionEfficiency',
+                            sub='SeedStudyFullBeam' if FULL_BEAM else 'SeedStudyCore')
 # Setup (misalignments, orbit correction, twiss) runs serially; the long
 # tracking runs on OMP_THREADS cores ('auto' = all, or a number).
 OMP_THREADS = os.environ.get('OMP_THREADS', 'auto')
@@ -180,6 +188,111 @@ if os.environ.get('REPLOT', '').strip().lower() in ('1', 'true', 'yes', 'on'):
 
 
 # %% Helpers (the same as in macroparticles.py)
+def getrms_gaussfit(xis, maxnmax=50, max_doublings=20):
+    """Robust average/variance via histogram + Gaussian fit, adapted from
+    the supervisor's getrms(). Doubles nbins until the tallest bin drops
+    below maxnmax counts, then fits a Gaussian to the histogram -- the fit
+    itself is what makes this robust to a handful of far-out particles,
+    since they barely move where a fitted peak sits, unlike a raw
+    np.var() which they can dominate."""
+    xis = np.asarray(xis, dtype=float)
+    minxi = xis.min() - 0.001 * (xis.max() - xis.min())
+    maxxi = xis.max() + 0.001 * (xis.max() - xis.min())
+    nbins = max(2 ** int(np.floor(np.log2(len(xis) / maxnmax))), 1)
+    nmax = 2 * maxnmax
+    n_doublings = 0
+    counts, edges = None, None
+    while nmax > maxnmax and n_doublings < max_doublings:
+        nbins *= 2
+        counts, edges = np.histogram(xis, nbins, range=[minxi, maxxi])
+        nmax = counts.max()
+        n_doublings += 1
+    centers = (edges[:-1] + edges[1:]) / 2
+
+    def gauss(x, amp, xav, xvar):
+        return amp * np.exp(-(x - xav) ** 2 / (2 * xvar))
+
+    p0 = [counts.max(), xis.mean(), xis.var()]
+    popt, _ = curve_fit(gauss, centers, counts, p0=p0)
+    return popt[1], popt[2]
+
+
+def moment_based_twiss(df, position, angle, p_col='p[MeV/c]', p0_mev=2860.0,
+                        iters=5, maxnmax=50):
+    """Iterative moment/projection-based Twiss reconstruction, ported from
+    the supervisor's analysedataProj(). At each iteration: normalize the
+    (dispersion-subtracted) coordinates using the current beta/alpha
+    guess, take three projections at 0/120/240 degrees in that normalized
+    frame, get each projection's variance via getrms_gaussfit(), and
+    reconstruct an updated beta/alpha/emittance from the three variances.
+    Returns (history, Dt, Dpt) where history is a list of
+    (iteration, eps, beta, alfa) tuples, one per iteration, so the
+    convergence itself can be plotted -- distinct from filter_by_action(),
+    which this is meant to be compared against, not replace."""
+    pos = df[position].values
+    ang = df[angle].values
+    delta = (df[p_col].values - p0_mev) / p0_mev
+
+    pos_av, ang_av, delta_av = pos.mean(), ang.mean(), delta.mean()
+    var_delta = np.var(delta)
+
+    Dt = np.cov(pos, delta, ddof=0)[0, 1] / var_delta
+    Dpt = np.cov(ang, delta, ddof=0)[0, 1] / var_delta
+
+    pos_beta = pos - Dt * (delta - delta_av)
+    ang_beta = ang - Dpt * (delta - delta_av)
+
+    xxbet = np.mean((pos - pos_av - Dt * (delta - delta_av)) ** 2)
+    xpxpbet = np.mean((ang - ang_av - Dpt * (delta - delta_av)) ** 2)
+    xxpbet = np.mean((pos - pos_av - Dt * (delta - delta_av)) * (ang - ang_av - Dpt * (delta - delta_av)))
+    eps_ref = np.sqrt(xxbet * xpxpbet - xxpbet ** 2)
+    beta_ref, alfa_ref = xxbet / eps_ref, -xxpbet / eps_ref
+
+    history = []
+    for it in range(iters):
+        xi = pos_beta / np.sqrt(beta_ref)
+        xip = np.sqrt(beta_ref) * ang_beta + alfa_ref * pos_beta / np.sqrt(beta_ref)
+        xi1 = (-xi + np.sqrt(3) * xip) / 2
+        xi2 = (xi + np.sqrt(3) * xip) / 2
+
+        _, xivar = getrms_gaussfit(xi, maxnmax)
+        _, xi1var = getrms_gaussfit(xi1, maxnmax)
+        _, xi2var = getrms_gaussfit(xi2, maxnmax)
+
+        betnoreps = xivar
+        alfnoreps = (xi1var - xi2var) / np.sqrt(3)
+        gamnoreps = (2 * (xi1var + xi2var) - xivar) / 3
+        eps = np.sqrt(betnoreps * gamnoreps - alfnoreps ** 2)
+        betn, alfn = betnoreps / eps, alfnoreps / eps
+        alfa_ref = betn * alfa_ref + alfn
+        beta_ref = betn * beta_ref
+
+        history.append((it + 1, eps, beta_ref, alfa_ref))
+    return history, Dt, Dpt
+
+
+def filter_by_moment_core(df_in, position, angle, iters=5, max_passes=20,
+                          p_col='p[MeV/c]', p0_mev=2860.0):
+    df_iter = df_in.copy()
+    for _ in range(max_passes):
+        history, Dt, Dpt = moment_based_twiss(df_iter, position, angle,
+                                              p_col=p_col, p0_mev=p0_mev, iters=iters)
+        _, eps, beta, alfa = history[-1]
+        delta = (df_iter[p_col].values - p0_mev) / p0_mev
+        pos = df_iter[position].values - Dt * (delta - delta.mean())
+        ang = df_iter[angle].values - Dpt * (delta - delta.mean())
+        pos = pos - pos.mean()
+        ang = ang - ang.mean()
+        gamma = (1 + alfa**2) / beta
+        J = gamma * pos**2 + 2 * alfa * pos * ang + beta * ang**2
+        J_max = 2 * eps * np.log(2 * len(df_iter))
+        mask = J <= J_max
+        if mask.all():
+            break
+        df_iter = df_iter[mask].copy()
+    return df_iter, {'eps': eps, 'beta': beta, 'alfa': alfa, 'J_max': J_max, 'Dt': Dt, 'Dpt': Dpt}
+
+
 def insert_marker_in_drift(pdr, ring, drift_name='DrTripl', occurrence=3,
                            marker_name=MARKER):
     """Marker at the middle of the `occurrence`-th plain `drift_name`."""
@@ -268,9 +381,17 @@ if ENERGY_COMPRESSOR_ON:
     z_f = df['t[mm/c]'] * 1e-3 + R56 * delta_i
     df['t[mm/c]'] = z_f
     df['p[MeV/c]'] = Eref * (1 + delta_i + Vdeb * np.sin(k_rf * z_f + Phasdeb))
+n_file = len(df)
+if not FULL_BEAM:
+    # The moment-based core, exactly as df_clean in macroparticles.py.
+    df_core_x, _ = filter_by_moment_core(df, 'x[mm]', 'xp[mrad]', iters=MOMENT_ITERS)
+    df, _ = filter_by_moment_core(df_core_x, 'y[mm]', 'yp[mrad]', iters=MOMENT_ITERS)
+    print(f'Moment-based core: kept {len(df)}/{n_file} particles '
+          f'({100 * len(df) / n_file:.1f}%)')
 if N_PARTICLES:
     df = df.sample(n=min(int(N_PARTICLES), len(df)), random_state=RAND_NUM)
-print(f'Tracking {len(df)} particles of the full injected distribution '
+print(f'Tracking {len(df)} particles of the '
+      f'{"full injected distribution" if FULL_BEAM else "filtered beam core"} '
       f'(energy compressor {"ON" if ENERGY_COMPRESSOR_ON else "OFF"}), '
       f'OpenMP threads: {OMP_THREADS}')
 
