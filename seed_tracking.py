@@ -130,7 +130,7 @@ def plot_survival(counts, seeds, num_turns, out_dir):
     fig.subplots_adjust(hspace=0.16)
 
     seed_curves(ax_a, 'misaligned', 1, loc='upper right',
-                bbox_to_anchor=(0.97, 0.82), ncol=3)
+                bbox_to_anchor=(0.995, 0.845), ncol=3, columnspacing=1.2)
     ax_a.set_ylim(-1.5, 101.5)
     ax_a.set_ylabel('Surviving beam [%]')
     panel_title(ax_a, 'a', 'Misaligned')
@@ -152,10 +152,9 @@ def plot_survival(counts, seeds, num_turns, out_dir):
     for seed in seeds:
         axin.plot(turns[:n_in + 1], pct[f'corrected_{seed}'][:n_in + 1],
                   color=colors[seed], lw=1.0, drawstyle='steps-post')
-    # Every seed starts with the whole beam: mark it, and start the axis just
-    # before turn 0 so the first-turn drop is not hidden behind the spine.
+    # Every seed starts with the whole beam: a 100 % line, and the axis starts
+    # just before turn 0 so the first-turn drop is not hidden behind the spine.
     axin.axhline(100, color='0.5', lw=0.7, ls='--', zorder=0)
-    axin.plot(0, 100, 'o', ms=4, color='black', zorder=5)
     low_in = min(pct[f'corrected_{s}'][:n_in + 1].min() for s in seeds)
     pad_in = max(0.06 * (100 - low_in), 0.05)
     axin.set_xlim(-0.03 * n_in, n_in)
