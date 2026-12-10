@@ -21,6 +21,7 @@ Settings (environment variables, all optional)
     SEED_ENERGY_MEV    tracking energy [MeV] instead of E_TRACK_MEV
     ENERGY_COMPRESSOR  1 to apply the energy compressor, as in macroparticles.py
     OMP_THREADS        cores for the tracking: 'auto' (default, all) or a number
+    REPLOT             1 to only redraw the figure from survival_counts.csv
 
 Output: Results/D*/C*/<phase>deg_<changes>/InjectionEfficiency/SeedStudyFullBeam/
     survival_vs_turns_seeds.pdf / .png   (a) misaligned, (b) corrected
@@ -72,6 +73,107 @@ OMP_THREADS = os.environ.get('OMP_THREADS', 'auto')
 OMP_THREADS = OMP_THREADS if OMP_THREADS == 'auto' else int(OMP_THREADS)
 context = xo.ContextCpu(omp_num_threads=0)
 context_mt = xo.ContextCpu(omp_num_threads=OMP_THREADS)
+
+
+# %% Plot: (a) misaligned and (b) corrected, dissertation style
+INSET_TURNS = 300           # the first turns, shown in the corrected panel's inset
+FIG_WIDTH = 6.3             # A4 text width [in]
+
+
+def plot_survival(counts, seeds, num_turns, out_dir):
+    """Two-panel survival figure from the surviving-particle counts per turn
+    ({'misaligned_<seed>': array, 'corrected_<seed>': array, ...}).
+
+    (a) misaligned seeds on 0-100 %.
+    (b) corrected seeds zoomed on the plateau they settle on, so the seeds
+        can be told apart; the inset shows the first INSET_TURNS turns, where
+        the losses happen, from 100 % down.
+    """
+    plt.rcParams.update({
+        'font.family': 'serif', 'font.serif': ['cmr10', 'Computer Modern Roman',
+                                               'DejaVu Serif'],
+        'mathtext.fontset': 'cm', 'axes.formatter.use_mathtext': True,
+        'axes.unicode_minus': False,
+        'font.size': 10, 'axes.labelsize': 11, 'legend.fontsize': 9,
+        'xtick.labelsize': 10, 'ytick.labelsize': 10,
+        'xtick.direction': 'in', 'ytick.direction': 'in',
+        'xtick.top': True, 'ytick.right': True,
+        'xtick.minor.visible': True, 'ytick.minor.visible': True,
+        'xtick.major.size': 4, 'ytick.major.size': 4,
+        'xtick.minor.size': 2, 'ytick.minor.size': 2,
+        'axes.linewidth': 0.8, 'grid.color': '0.88', 'grid.linewidth': 0.6,
+        'legend.edgecolor': '0.8', 'legend.fancybox': True,
+        'savefig.bbox': 'tight', 'savefig.facecolor': 'white',
+    })
+    colors = dict(zip(seeds, [f'C{i}' for i in range(len(seeds))]))
+    turns = np.arange(num_turns + 1)
+    pct = {k: 100 * np.asarray(v, dtype=float) / v[0] for k, v in counts.items()}
+
+    def seed_curves(ax, tag, decimals, **legend_kw):
+        for seed in seeds:
+            y = pct[f'{tag}_{seed}']
+            ax.plot(turns, y, color=colors[seed], lw=1.3, drawstyle='steps-post',
+                    label=f'seed {seed} ({y[-1]:.{decimals}f}%)')
+        ax.set_xlim(0, num_turns)
+        ax.grid(True, which='major')
+        legend_kw.setdefault('columnspacing', 2.0)
+        ax.legend(framealpha=1.0, handlelength=2.2, **legend_kw)
+
+    def panel_title(ax, letter, text):
+        ax.text(0.0, 1.015, f'({letter})', transform=ax.transAxes, ha='left',
+                va='bottom', fontsize=12, fontfamily=['cmb10', 'serif'])
+        ax.text(0.08, 1.015, text, transform=ax.transAxes, ha='left', va='bottom',
+                fontsize=12)
+
+    fig, (ax_a, ax_b) = plt.subplots(2, 1, figsize=(FIG_WIDTH, 0.81 * FIG_WIDTH),
+                                     sharex=True)
+    fig.subplots_adjust(hspace=0.16)
+
+    seed_curves(ax_a, 'misaligned', 1, loc='upper right',
+                bbox_to_anchor=(0.97, 0.82), ncol=3)
+    ax_a.set_ylim(-1.5, 101.5)
+    ax_a.set_ylabel('Surviving beam [%]')
+    panel_title(ax_a, 'a', 'Misaligned')
+
+    # (b) zoomed on the plateau after the first INSET_TURNS turns, with room
+    # above it for the inset and the legend.
+    n_in = min(INSET_TURNS, num_turns)
+    plateau = np.concatenate([pct[f'corrected_{s}'][n_in:] for s in seeds])
+    lo, hi = plateau.min(), plateau.max()
+    span = max(hi - lo, 0.05)
+    ax_b.set_ylim(lo - 0.35 * span, min(hi + 2.6 * span, 100.3))
+    seed_curves(ax_b, 'corrected', 2, loc='upper right',
+                bbox_to_anchor=(0.995, 0.975), ncol=2, columnspacing=1.2)
+    ax_b.set_ylabel('Surviving beam [%]')
+    ax_b.set_xlabel('Turn')
+    panel_title(ax_b, 'b', 'Corrected')
+
+    axin = ax_b.inset_axes([0.105, 0.46, 0.27, 0.47])
+    for seed in seeds:
+        axin.plot(turns[:n_in + 1], pct[f'corrected_{seed}'][:n_in + 1],
+                  color=colors[seed], lw=1.0, drawstyle='steps-post')
+    low_in = min(pct[f'corrected_{s}'][:n_in + 1].min() for s in seeds)
+    pad_in = max(0.06 * (100 - low_in), 0.05)
+    axin.set_xlim(0, n_in)
+    axin.set_ylim(low_in - pad_in, 100 + pad_in)
+    axin.tick_params(labelsize=9)
+    axin.set_xlabel('Turn', fontsize=9, labelpad=1)
+    axin.grid(True, which='major')
+
+    for ext in ('pdf', 'png'):
+        fig.savefig(os.path.join(out_dir, f'survival_vs_turns_seeds.{ext}'), dpi=300)
+    return fig
+
+
+# Redraw the figure from a finished run's survival_counts.csv, no tracking.
+if os.environ.get('REPLOT', '').strip().lower() in ('1', 'true', 'yes', 'on'):
+    counts_df = pd.read_csv(os.path.join(out_dir, 'survival_counts.csv'), index_col=0)
+    seeds_done = sorted({int(c.split('_')[1]) for c in counts_df.columns})
+    plot_survival({c: counts_df[c].values for c in counts_df.columns},
+                  seeds_done, len(counts_df) - 1, out_dir)
+    print(f'Replotted from {out_dir}/survival_counts.csv')
+    plt.show()
+    raise SystemExit
 
 
 # %% Helpers (the same as in macroparticles.py)
@@ -248,88 +350,8 @@ for correct, tag in ((False, 'misaligned'), (True, 'corrected')):
         pd.DataFrame(records).to_csv(os.path.join(out_dir, 'seed_summary.csv'), index=False)
 
 
-# %% Plot: (a) misaligned and (b) corrected, dissertation style
-INSET_TURNS = 300           # zoom of the first turns in the corrected panel
-FIG_WIDTH = 6.3             # A4 text width [in]
-
-plt.rcParams.update({
-    'font.family': 'serif', 'font.serif': ['cmr10', 'Computer Modern Roman',
-                                           'DejaVu Serif'],
-    'mathtext.fontset': 'cm', 'axes.formatter.use_mathtext': True,
-    'axes.unicode_minus': False,
-    'font.size': 10, 'axes.labelsize': 11, 'legend.fontsize': 9,
-    'xtick.labelsize': 10, 'ytick.labelsize': 10,
-    'xtick.direction': 'in', 'ytick.direction': 'in',
-    'xtick.top': True, 'ytick.right': True,
-    'xtick.minor.visible': True, 'ytick.minor.visible': True,
-    'xtick.major.size': 4, 'ytick.major.size': 4,
-    'xtick.minor.size': 2, 'ytick.minor.size': 2,
-    'axes.linewidth': 0.8, 'grid.color': '0.88', 'grid.linewidth': 0.6,
-    'legend.edgecolor': '0.8', 'legend.fancybox': True,
-    'savefig.bbox': 'tight', 'savefig.facecolor': 'white',
-})
-
-summary = pd.DataFrame(records)
-colors = dict(zip(SEEDS, [f'C{i}' for i in range(len(SEEDS))]))
-turns = np.arange(NUM_TURNS + 1)
-pct = {k: 100 * v / v[0] for k, v in counts.items()}
-
-
-def seed_curves(ax, tag, legend_loc, anchor):
-    for seed in SEEDS:
-        y = pct[f'{tag}_{seed}']
-        ax.plot(turns, y, color=colors[seed], lw=1.3, drawstyle='steps-post',
-                label=f'seed {seed} ({y[-1]:.1f}%)')
-    ax.set_xlim(0, NUM_TURNS)
-    ax.grid(True, which='major')
-    ax.legend(loc=legend_loc, bbox_to_anchor=anchor, ncol=3, framealpha=1.0,
-              handlelength=2.2, columnspacing=2.0)
-
-
-def panel_title(ax, letter, text):
-    ax.text(0.0, 1.015, f'({letter})', transform=ax.transAxes, ha='left',
-            va='bottom', fontsize=12, fontfamily=['cmb10', 'serif'])
-    ax.text(0.08, 1.015, text, transform=ax.transAxes, ha='left', va='bottom',
-            fontsize=12)
-
-
-fig, (ax_a, ax_b) = plt.subplots(2, 1, figsize=(FIG_WIDTH, 0.81 * FIG_WIDTH),
-                                 sharex=True)
-fig.subplots_adjust(hspace=0.16)
-
-seed_curves(ax_a, 'misaligned', 'upper right', (0.97, 0.82))
-ax_a.set_ylim(-1.5, 101.5)
-ax_a.set_ylabel('Surviving beam [%]')
-panel_title(ax_a, 'a', 'Misaligned')
-
-seed_curves(ax_b, 'corrected', 'lower right', (0.99, 0.02))
-low = min(pct[f'corrected_{s}'].min() for s in SEEDS)
-pad = max(0.06 * (100 - low), 0.2)
-ax_b.set_ylim(low - pad, 100 + pad)
-ax_b.set_ylabel('Surviving beam [%]')
-ax_b.set_xlabel('Turn')
-panel_title(ax_b, 'b', 'Corrected')
-
-# Inset: the first INSET_TURNS turns of the corrected seeds, where the
-# losses happen.
-n_in = min(INSET_TURNS, NUM_TURNS)
-low_in = min(pct[f'corrected_{s}'][:n_in + 1].min() for s in SEEDS)
-if low_in < 100:
-    axin = ax_b.inset_axes([0.30, 0.50, 0.42, 0.46])
-    for seed in SEEDS:
-        axin.plot(turns[:n_in + 1], pct[f'corrected_{seed}'][:n_in + 1],
-                  color=colors[seed], lw=1.0, drawstyle='steps-post')
-    pad_in = max(0.06 * (100 - low_in), 0.05)
-    axin.set_xlim(0, n_in)
-    axin.set_ylim(low_in - pad_in, 100 + pad_in)
-    axin.tick_params(labelsize=9)
-    axin.set_xlabel('Turn', fontsize=9, labelpad=1)
-    axin.grid(True, which='major')
-    ax_b.indicate_inset_zoom(axin, edgecolor='0.55', alpha=0.8)
-
-for ext in ('pdf', 'png'):
-    fig.savefig(os.path.join(out_dir, f'survival_vs_turns_seeds.{ext}'), dpi=300)
-
-print('\n' + summary.to_string(index=False))
+# %% Plot
+plot_survival(counts, SEEDS, NUM_TURNS, out_dir)
+print('\n' + pd.DataFrame(records).to_string(index=False))
 print(f'\nSaved to {out_dir}')
 plt.show()
