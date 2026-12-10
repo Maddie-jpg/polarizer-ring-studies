@@ -143,18 +143,22 @@ def plot_survival(counts, seeds, num_turns, out_dir):
     span = max(hi - lo, 0.05)
     ax_b.set_ylim(lo - 0.35 * span, min(hi + 2.6 * span, 100.3))
     seed_curves(ax_b, 'corrected', 2, loc='upper right',
-                bbox_to_anchor=(0.995, 0.975), ncol=2, columnspacing=1.2)
+                bbox_to_anchor=(0.995, 0.975), ncol=1)
     ax_b.set_ylabel('Surviving beam [%]')
     ax_b.set_xlabel('Turn')
     panel_title(ax_b, 'b', 'Corrected')
 
-    axin = ax_b.inset_axes([0.105, 0.46, 0.27, 0.47])
+    axin = ax_b.inset_axes([0.11, 0.45, 0.42, 0.48])
     for seed in seeds:
         axin.plot(turns[:n_in + 1], pct[f'corrected_{seed}'][:n_in + 1],
                   color=colors[seed], lw=1.0, drawstyle='steps-post')
+    # Every seed starts with the whole beam: mark it, and start the axis just
+    # before turn 0 so the first-turn drop is not hidden behind the spine.
+    axin.axhline(100, color='0.5', lw=0.7, ls='--', zorder=0)
+    axin.plot(0, 100, 'o', ms=4, color='black', zorder=5)
     low_in = min(pct[f'corrected_{s}'][:n_in + 1].min() for s in seeds)
     pad_in = max(0.06 * (100 - low_in), 0.05)
-    axin.set_xlim(0, n_in)
+    axin.set_xlim(-0.03 * n_in, n_in)
     axin.set_ylim(low_in - pad_in, 100 + pad_in)
     axin.tick_params(labelsize=9)
     axin.set_xlabel('Turn', fontsize=9, labelpad=1)
